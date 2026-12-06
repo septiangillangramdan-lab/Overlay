@@ -1,0 +1,688 @@
+<title>Live Boarding Overlay</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=DM+Mono:wght@500&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: 9:16 stage on the left (scaled to fit), settings panel on the right. Dark single look by choice. */
+:root{
+  --bg:#0e1220; --panel:#161b2e; --ink:#e8ebf5; --mute:#8d96b3; --line:#2a3250; --accent:#f2b53b; --good:#46c37b;
+  --ui:'Inter',system-ui,sans-serif; --disp:'Fredoka','Trebuchet MS',sans-serif; --mono:'DM Mono',ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui)}
+body{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px}
+#app{display:flex;gap:20px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+#stageWrap{position:relative;overflow:hidden;border-radius:14px;background:#000;flex:none}
+#stage{position:absolute;left:0;top:0;width:576px;height:1024px;transform-origin:0 0;overflow:hidden;font-family:var(--disp);user-select:none}
+#panel{width:340px;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+#panel h1{font:600 18px var(--disp);margin:0}
+#panel h2{font:600 11px var(--ui);letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin:0 0 8px}
+#panel p.hint{font-size:12px;line-height:1.5;color:var(--mute);margin:0}
+.grp{border-top:1px solid var(--line);padding-top:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:13px}
+.row label{flex:1;min-width:0}
+.row input[type=number],.row select{width:132px;background:#0e1220;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:13px var(--ui)}
+.row input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:600 13px var(--ui);padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:#1e2540;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.pri{background:var(--accent);color:#1a1405;border-color:var(--accent)}
+button.on{background:var(--good);color:#06240f;border-color:var(--good)}
+code{font-family:var(--mono);font-size:12px;background:#0e1220;padding:1px 5px;border-radius:5px}
+body.bare{padding:0}
+body.bare #panel{display:none}
+
+/* ---------- stage ---------- */
+.abs{position:absolute}
+#board{position:absolute;left:20px;top:26px;width:536px;height:122px;border-radius:12px;padding:10px 14px 9px;color:#fff;box-shadow:0 4px 0 rgba(0,0,0,.25);z-index:5}
+#board .r1{display:flex;justify-content:space-between;align-items:center;font:600 11px var(--ui);letter-spacing:.14em}
+#board .chip{padding:2px 8px;border-radius:99px;font:700 10px var(--ui);letter-spacing:.1em}
+#board .r2{display:flex;justify-content:space-between;align-items:flex-end;margin-top:5px}
+#tiles{display:flex;gap:3px}
+.tile{width:27px;height:38px;border-radius:4px;display:flex;align-items:center;justify-content:center;font:500 28px var(--mono);background:var(--tilebg);color:var(--tilefg);box-shadow:inset 0 -1px 0 rgba(255,255,255,.08), inset 0 1px 0 rgba(0,0,0,.4);position:relative}
+.tile::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:rgba(0,0,0,.55)}
+.tile.flip{animation:flip .5s ease both}
+@keyframes flip{0%{transform:rotateX(90deg)}100%{transform:rotateX(0)}}
+#codebox{text-align:right;font:700 13px var(--mono);line-height:1.25}
+#codebox small{display:block;font:600 9px var(--ui);opacity:.7;letter-spacing:.1em}
+#routeLine{font:500 11px var(--ui);opacity:.8;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#prog{display:flex;align-items:center;gap:8px;margin-top:5px;font:600 9px var(--ui);letter-spacing:.1em;opacity:.95}
+#bar{flex:1;height:5px;border-radius:9px;background:rgba(255,255,255,.18);overflow:hidden}
+#barFill{height:100%;width:0;background:var(--barc);transition:width .5s ease}
+#toast{position:absolute;left:0;right:0;top:158px;display:flex;justify-content:center;z-index:6;pointer-events:none}
+.toastPill{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.96);color:#1c2140;border-radius:99px;padding:5px 14px 5px 5px;font:500 14px var(--disp);box-shadow:0 3px 10px rgba(0,0,0,.25);animation:toast 2.4s ease both;max-width:520px;white-space:nowrap}
+.toastPill b{font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.toastPill i{font-style:normal;color:#e23d5f}
+@keyframes toast{0%{transform:translateY(-14px);opacity:0}12%{transform:none;opacity:1}85%{opacity:1}100%{opacity:0;transform:translateY(-6px)}}
+.av{width:46px;height:46px;border-radius:50%;border:3px solid #fff;background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;font:600 20px var(--disp);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4);box-shadow:0 3px 6px rgba(0,0,0,.3);flex:none}
+#lane{position:absolute;inset:0;z-index:4;pointer-events:none}
+.walker{position:absolute;left:0;top:0;transition:transform 1s cubic-bezier(.3,.7,.3,1),opacity .5s;will-change:transform}
+.walker .nm{position:absolute;top:48px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;font:500 11px var(--ui);padding:1px 7px;border-radius:9px;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}
+#pass{position:absolute;left:96px;top:170px;width:384px;z-index:8;background:#fffdf8;color:#1c2140;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden;opacity:0;transform:scale(.8);pointer-events:none;transition:opacity .25s,transform .35s cubic-bezier(.3,1.4,.5,1)}
+#pass.show{opacity:1;transform:none}
+#pass .ph{display:flex;justify-content:space-between;align-items:center;padding:9px 16px;font:600 13px var(--disp);letter-spacing:.12em;color:#fff}
+#pass .pb{display:flex;gap:14px;padding:14px 16px 16px;position:relative;align-items:center}
+#pass .av{width:84px;height:84px;font-size:38px;border-color:#e9e2d2}
+#pass .f{font:600 9px var(--ui);letter-spacing:.14em;color:#8a8fa8}
+#pass .v{font:600 20px var(--disp);line-height:1.1;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pass .dest{font:700 32px var(--disp);line-height:1}
+#pass .meta{display:flex;gap:18px;margin-top:6px}
+#pass .stamp{position:absolute;right:12px;bottom:14px;border:3px solid #d8334a;color:#d8334a;border-radius:8px;padding:2px 10px;font:700 18px var(--disp);letter-spacing:.08em;transform:rotate(-12deg) scale(2.2);opacity:0}
+#pass.stamped .stamp{transition:transform .25s cubic-bezier(.5,1.6,.5,1),opacity .15s;transform:rotate(-12deg) scale(1);opacity:.9}
+#likeBar{position:absolute;left:30px;right:30px;bottom:18px;height:34px;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;z-index:6;display:flex;align-items:center;gap:10px;padding:0 14px;font:600 13px var(--disp)}
+#likeBar .lb{flex:1;height:7px;border-radius:9px;background:rgba(255,255,255,.2);overflow:hidden}
+#likeBar .lb i{display:block;height:100%;background:#ff4d6d;width:0;transition:width .3s}
+#interior,#arrival{position:absolute;inset:0;z-index:9;opacity:0;pointer-events:none;transition:opacity .6s}
+#interior.show,#arrival.show{opacity:1}
+#intBar{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(20,26,50,.92);color:#fff;padding:7px 18px;border-radius:99px;font:600 14px var(--ui);letter-spacing:.06em;white-space:nowrap;z-index:3}
+#intMsg{position:absolute;left:50%;top:56px;transform:translateX(-50%);background:rgba(255,255,255,.9);color:#1c2140;padding:3px 14px;border-radius:99px;font:500 13px var(--ui);white-space:nowrap;z-index:3}
+#scenery{position:absolute;inset:0;overflow:hidden}
+.sc{position:absolute;will-change:transform;animation:down linear infinite}
+@keyframes down{from{transform:translateY(-200px)}to{transform:translateY(1250px)}}
+#cab{position:absolute;z-index:2}
+.seat{position:absolute;display:flex;align-items:center;justify-content:center;border-radius:28%;background:var(--seatbg);box-shadow:inset 0 -3px 0 rgba(0,0,0,.18);overflow:visible}
+.seat .av{border-width:2px;box-shadow:none;width:86%;height:86%;font-size:.5em}
+.seat.pop .av{animation:pop .4s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+#cab{animation:rumble .35s linear infinite}
+@keyframes rumble{0%,100%{transform:translate(0,0)}25%{transform:translate(1px,-1px)}75%{transform:translate(-1px,1px)}}
+#arrival{background:rgba(10,14,30,.55)}
+#arrival .card{position:absolute;left:78px;top:160px;width:420px;background:#fffdf8;color:#1c2140;border-radius:16px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.45);transform:translateY(40px) scale(.94);transition:transform .6s cubic-bezier(.3,1.3,.5,1)}
+#arrival.show .card{transform:none}
+#arrival .art{height:190px;position:relative;overflow:hidden}
+#arrival .art svg{display:block;width:100%;height:100%}
+#arrival .tag{position:absolute;left:14px;top:12px;background:rgba(255,255,255,.92);border-radius:6px;padding:2px 10px;font:700 12px var(--ui);letter-spacing:.14em}
+#arrival .stampA{position:absolute;right:14px;top:12px;border:3px solid #d8334a;color:#d8334a;border-radius:50%;width:82px;height:82px;display:flex;align-items:center;justify-content:center;text-align:center;font:700 13px var(--disp);letter-spacing:.06em;transform:rotate(14deg);background:rgba(255,255,255,.55)}
+#arrival h2{font:700 54px var(--disp);margin:0;padding:6px 20px 0;line-height:1;color:#fff;position:absolute;left:0;bottom:12px;text-shadow:0 3px 0 rgba(0,0,0,.4);-webkit-text-stroke:2px #1c2140;paint-order:stroke fill}
+#arrival .meta{padding:12px 20px 4px;font:600 12px var(--ui);letter-spacing:.07em;color:#555a74}
+#arrival .topT{padding:2px 20px 8px;font:600 11px var(--ui);letter-spacing:.14em;color:#b07a10}
+#arrival .tp{display:flex;align-items:center;gap:12px;margin:0 16px 8px;padding:7px 12px;border-radius:10px;background:#f5efdd;font:600 17px var(--disp)}
+#arrival .tp .rk{width:24px;height:24px;border-radius:50%;background:#f2b53b;display:flex;align-items:center;justify-content:center;font:700 13px var(--ui)}
+#arrival .tp .av{width:34px;height:34px;font-size:15px;border-width:2px}
+#arrival .tp .sn{margin-left:auto;font:600 11px var(--ui);color:#8a8fa8;text-align:right}
+#arrival .empty{padding:10px 20px 20px;font:500 15px var(--ui);color:#555a74}
+#fx{position:absolute;inset:0;z-index:12;pointer-events:none;overflow:hidden}
+#banner{position:absolute;left:0;right:0;top:240px;text-align:center;z-index:13;pointer-events:none;font:700 44px var(--disp);white-space:nowrap;letter-spacing:-.5px;color:#fff;-webkit-text-stroke:3px #1c2140;paint-order:stroke fill;text-shadow:0 5px 0 rgba(0,0,0,.35);opacity:0}
+#banner.go{animation:ban 3.2s ease both}
+@keyframes ban{0%{opacity:0;transform:scale(.4) rotate(-6deg)}12%{opacity:1;transform:scale(1.1) rotate(2deg)}20%{transform:scale(1) rotate(0)}85%{opacity:1}100%{opacity:0;transform:translateY(-20px)}}
+.balloon{position:absolute;bottom:-120px;width:44px;height:56px;border-radius:50% 50% 48% 48%;animation:rise linear forwards}
+.balloon::after{content:"";position:absolute;left:50%;top:100%;width:1.5px;height:50px;background:rgba(255,255,255,.7)}
+@keyframes rise{to{transform:translateY(-1250px) translateX(var(--dx))}}
+.conf{position:absolute;top:-30px;width:9px;height:14px;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(1100px) translateX(var(--dx)) rotate(var(--rot))}}
+.spark{position:absolute;width:6px;height:6px;border-radius:50%;animation:spk 1.2s ease-out forwards}
+@keyframes spk{to{transform:translate(var(--sx),var(--sy));opacity:0}}
+.meteor{position:absolute;width:160px;height:3px;background:linear-gradient(90deg,transparent,#fff);border-radius:3px;animation:met 1.1s ease-in forwards;transform:rotate(35deg)}
+@keyframes met{from{transform:translate(0,0) rotate(35deg);opacity:1}to{transform:translate(700px,500px) rotate(35deg);opacity:0}}
+#host.wave .armL{animation:waveL .6s ease 2}
+#host.wave .armR{animation:waveR .6s ease 2}
+.armL,.armR{transform-box:fill-box;transform-origin:50% 8%}
+@keyframes waveL{50%{transform:rotate(-50deg)}}
+@keyframes waveR{50%{transform:rotate(50deg)}}
+#veh{transform-box:fill-box;transform-origin:center}
+#veh.go-plane{animation:gPlane 1.7s ease-in forwards}
+#veh.go-train{animation:gTrain 1.9s ease-in forwards}
+#veh.go-ship{animation:gShip 2.4s ease-in forwards}
+#veh.go-rocket{animation:gRocket 2.2s ease-in forwards}
+@keyframes gPlane{0%{transform:none}30%{transform:translate(50px,0)}100%{transform:translate(600px,-170px) rotate(-9deg)}}
+@keyframes gTrain{0%{transform:none}100%{transform:translateX(760px)}}
+@keyframes gShip{0%{transform:none}100%{transform:translateX(700px)}}
+@keyframes gRocket{0%{transform:none}25%{transform:translate(2px,0)}30%{transform:translate(-2px,0)}35%{transform:translate(2px,0)}100%{transform:translateY(-520px)}}
+#flame{display:none}
+#veh.go-rocket #flame{display:block;animation:fl .12s infinite alternate}
+@keyframes fl{to{transform:scaleY(1.25)}}
+@media (prefers-reduced-motion:reduce){#cab{animation:none}.sc{animation-duration:30s!important}}
+@media(max-width:760px){#panel{width:100%}}
+</style>
+
+<div id="app">
+  <div id="stageWrap"><div id="stage"></div></div>
+  <aside id="panel">
+    <div>
+      <h1>Live Boarding Overlay</h1>
+      <p class="hint">Demo. Klik tombol simulasi untuk melihat alurnya. Sambungan ke TikTok Live belum aktif di versi ini.</p>
+    </div>
+    <div class="grp">
+      <h2>Simulasi</h2>
+      <div class="btns">
+        <button id="bFollow" class="pri">+ Follow</button>
+        <button id="bGift">+ Gift</button>
+        <button id="bBig">+ Gift besar</button>
+        <button id="bLike">+ 10 Like</button>
+        <button id="bFill">Isi 10 acak</button>
+        <button id="bDepart">Berangkat sekarang</button>
+        <button id="bNext">Perjalanan baru</button>
+        <button id="bAuto">Auto demo: mati</button>
+      </div>
+    </div>
+    <div class="grp">
+      <h2>Tema</h2>
+      <div class="row"><label for="cTheme">Mode tema</label>
+        <select id="cTheme"><option value="auto">Bergilir otomatis</option><option value="plane">Pesawat</option><option value="train">Kereta</option><option value="ship">Kapal</option><option value="rocket">Roket</option></select></div>
+      <div class="row"><label for="cCap">Kapasitas kursi</label><input id="cCap" type="number" min="5" max="120"></div>
+    </div>
+    <div class="grp">
+      <h2>Pemicu</h2>
+      <div class="row"><label for="cFollow">Follow naik ekonomi</label><input id="cFollow" type="checkbox"></div>
+      <div class="row"><label for="cGift">Gift naik bisnis</label><input id="cGift" type="checkbox"></div>
+      <div class="row"><label for="cBig">Gift besar (koin ≥)</label><input id="cBig" type="number" min="1"></div>
+      <div class="row"><label for="cLikeMode">Mode like</label>
+        <select id="cLikeMode"><option value="off">Mati</option><option value="viewer">Per penonton</option><option value="pool">Meter bersama</option></select></div>
+      <div class="row"><label for="cLikeN">Jumlah like per tiket</label><input id="cLikeN" type="number" min="1"></div>
+    </div>
+    <div class="grp">
+      <h2>Waktu</h2>
+      <div class="row"><label for="cRide">Durasi di perjalanan (dtk)</label><input id="cRide" type="number" min="3" max="60"></div>
+      <div class="row"><label for="cArr">Durasi kartu tiba (dtk)</label><input id="cArr" type="number" min="3" max="60"></div>
+      <div class="row"><label for="cMax">Berangkat otomatis (dtk, 0 = mati)</label><input id="cMax" type="number" min="0"></div>
+      <div class="row"><label for="cSpeed">Kecepatan boarding</label>
+        <select id="cSpeed"><option value="1">Normal</option><option value="1.6">Cepat</option><option value="2.5">Sangat cepat</option></select></div>
+    </div>
+    <div class="grp">
+      <p class="hint">Untuk OBS atau TikTok LIVE Studio, buka file ini dengan <code>?panel=0</code> (atau <code>#bare</code> di ujung alamat) supaya panel ini tersembunyi.</p><p class="hint">Di HP atau elemen Embed/URL, pakai <code>#bare</code>.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(()=>{
+const $=s=>document.querySelector(s);
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const sleep0=ms=>new Promise(r=>setTimeout(r,ms));
+const LET='ABCDEFGH';
+const q=new URLSearchParams(location.search);
+if(q.get('panel')==='0'||location.hash==='#bare')document.body.classList.add('bare');addEventListener('hashchange',()=>{document.body.classList.toggle('bare',location.hash==='#bare');fit()});
+
+/* ================= DATA ================= */
+const THEMES={
+ plane:{id:'plane',board:'DEPARTURES',codeL:'FLIGHT',gateL:'GATE',gates:['A15','A6','B12','C3','D9','A21'],
+  bg:'#121a3a',tileBg:'#0c1128',tileFg:'#f4f1e8',barC:'#f2b53b',chipC:'#f2b53b',chipT:'#1b1b1b',
+  wall:'#efe4d2',floor:'#f3ecdf',counter:'#c98a4b',counterTop:'#e7b46b',eco:'#7d8fb8',biz:'#f2b53b',coat:'#1b3a6e',trim:'#f2b53b',hat:'peak',
+  l1:'ECONOMY',l2:'BUSINESS',pass:'BOARDING PASS',seat:'SEAT',passC:'#1f2a55',noun:'PASSENGERS',host:'Pilot',
+  welcome:'Welcome aboard!',fiesta:'BALLOON FIESTA!',intMsg:'Cabin crew, please be seated for take-off',arr:'ARRIVED',topT:'★ TOP PASSENGERS ★',
+  bizCols:[2,2],cols:[3,3],seatBg:'#3f58a8',shell:'plane',scene:'cloud',unit:'FLIGHT'},
+ train:{id:'train',board:'DEPARTURES',codeL:'TRAIN',gateL:'PLATFORM',gates:['1','3','4','7','9','12'],
+  bg:'#1b1b1f',tileBg:'#0a0a0c',tileFg:'#ffb000',barC:'#ffb000',chipC:'#ffb000',chipT:'#1b1b1b',
+  wall:'#e6dccb',floor:'#d3cbbb',counter:'#6b3f2a',counterTop:'#9a6446',eco:'#7f98a2',biz:'#c8483b',coat:'#243a5e',trim:'#c8483b',hat:'flat',
+  l1:'STANDARD',l2:'FIRST CLASS',pass:'TRAIN TICKET',seat:'SEAT',passC:'#2b3a52',noun:'PASSENGERS',host:'Conductor',
+  welcome:'All aboard!',fiesta:'CONFETTI EXPRESS!',intMsg:'Doors closing, please take your seats',arr:'ARRIVED',topT:'★ TOP PASSENGERS ★',
+  bizCols:[2,2],cols:[2,2],seatBg:'#8b3a30',shell:'train',scene:'poles',unit:'TRAIN'},
+ ship:{id:'ship',board:'DEPARTURES',codeL:'VOYAGE',gateL:'PIER',gates:['2','5','6','8','11'],
+  bg:'#0f2b45',tileBg:'#081a2b',tileFg:'#e6f4ff',barC:'#47c1ff',chipC:'#47c1ff',chipT:'#06263d',
+  wall:'#dfe9ee',floor:'#c9d7dc',counter:'#2c5878',counterTop:'#4a84ab',eco:'#6fa3b5',biz:'#e6b422',coat:'#fafafa',trim:'#12365b',hat:'sailor',
+  l1:'DECK',l2:'SUITE',pass:'BOARDING CARD',seat:'CABIN',passC:'#12365b',noun:'PASSENGERS',host:'Captain',
+  welcome:'Welcome aboard!',fiesta:'FIREWORKS NIGHT!',intMsg:'All passengers, please head to your cabins',arr:'DOCKED',topT:'★ TOP PASSENGERS ★',
+  bizCols:[2,2],cols:[3,3],seatBg:'#2f7390',shell:'ship',scene:'waves',unit:'VOYAGE'},
+ rocket:{id:'rocket',board:'LAUNCH',codeL:'MISSION',gateL:'PAD',gates:['39A','39B','40','41','SLC-4'],
+  bg:'#0b0d1c',tileBg:'#04050c',tileFg:'#5dff9a',barC:'#5dff9a',chipC:'#5dff9a',chipT:'#04210f',
+  wall:'#1d2447',floor:'#262d56',counter:'#3a4270',counterTop:'#5a66a8',eco:'#4e5f9c',biz:'#ff8a3d',coat:'#f5f5f7',trim:'#ff8a3d',hat:'helmet',
+  l1:'CREW',l2:'COMMAND',pass:'LAUNCH PASS',seat:'POD',passC:'#1d2447',noun:'ASTRONAUTS',host:'Commander',
+  welcome:'Strap in, astronaut!',fiesta:'METEOR SHOWER!',intMsg:'Engines nominal, hold on for ascent',arr:'LANDED',topT:'★ TOP ASTRONAUTS ★',
+  bizCols:[1,1],cols:[2,2],seatBg:'#3b4a8c',shell:'rocket',scene:'stars',unit:'MISSION'}
+};
+const ORDER=['plane','train','ship','rocket'];
+
+const ROUTES={
+ plane:[
+  {from:'Jakarta',fc:'CGK',to:'CAIRO',tc:'CAI',bg:'pyramids',sky:['#f08a4b','#f9d6a0']},
+  {from:'Jakarta',fc:'CGK',to:'BALI',tc:'DPS',bg:'temple',sky:['#6ec3e8','#d7f1e4']},
+  {from:'Jakarta',fc:'CGK',to:'TOKYO',tc:'HND',bg:'fuji',sky:['#f2a6b8','#fde6d8']},
+  {from:'Jakarta',fc:'CGK',to:'PARIS',tc:'CDG',bg:'eiffel',sky:['#8aa4d6','#f4dcc8']},
+  {from:'Jakarta',fc:'CGK',to:'NEW YORK',tc:'JFK',bg:'skyline',sky:['#4b5fa8','#f0a070']},
+  {from:'Jakarta',fc:'CGK',to:'DUBAI',tc:'DXB',bg:'burj',sky:['#e9a56a','#fbe3b8']},
+  {from:'Jakarta',fc:'CGK',to:'SYDNEY',tc:'SYD',bg:'opera',sky:['#5db4e8','#e4f4fb']},
+  {from:'Jakarta',fc:'CGK',to:'LONDON',tc:'LHR',bg:'bigben',sky:['#8c9bb0','#dfe4ea']},
+  {from:'Jakarta',fc:'CGK',to:'SINGAPORE',tc:'SIN',bg:'mbs',sky:['#4aa6d8','#cdeef7']},
+  {from:'Jakarta',fc:'CGK',to:'RIO',tc:'GIG',bg:'statue',sky:['#3fb0e0','#d8f2e6']},
+  {from:'Jakarta',fc:'CGK',to:'ISTANBUL',tc:'IST',bg:'mosque',sky:['#e08a6a','#f7dcc0']},
+  {from:'Jakarta',fc:'CGK',to:'SEOUL',tc:'ICN',bg:'palace',sky:['#7fb8e6','#f6e6d0']}],
+ train:[
+  {c:'JAPAN',from:'Tokyo Station',to:'KYOTO',toF:'Kyoto Station',code:'Nozomi',bg:'pagoda',sky:['#f2a6b8','#fde6d8']},
+  {c:'FRANCE',from:'Paris Gare de Lyon',to:'MARSEILLE',toF:'Marseille Saint-Charles',code:'TGV inOui',bg:'coast',sky:['#6ec3e8','#fbe9c8']},
+  {c:'GERMANY',from:'Berlin Hbf',to:'MUNICH',toF:'München Hbf',code:'ICE',bg:'alps',sky:['#7db2e6','#e8f1fa']},
+  {c:'ITALY',from:'Roma Termini',to:'MILAN',toF:'Milano Centrale',code:'Frecciarossa',bg:'city',sky:['#e9a56a','#f7e0c0']},
+  {c:'SPAIN',from:'Madrid Atocha',to:'BARCELONA',toF:'Barcelona Sants',code:'AVE',bg:'coast',sky:['#f08a4b','#f9d6a0']},
+  {c:'UNITED KINGDOM / FRANCE',from:'London St Pancras',to:'PARIS',toF:'Paris Gare du Nord',code:'Eurostar',bg:'eiffel',sky:['#8aa4d6','#f4dcc8']},
+  {c:'INDONESIA',from:'Halim',to:'TEGALLUAR',toF:'Tegalluar Summarecon',code:'Whoosh',bg:'hills',sky:['#6ec3e8','#dff3d8']},
+  {c:'SOUTH KOREA',from:'Seoul Station',to:'BUSAN',toF:'Busan Station',code:'KTX',bg:'skyline',sky:['#7fb8e6','#f6e6d0']},
+  {c:'CHINA',from:'Beijing South',to:'SHANGHAI',toF:'Shanghai Hongqiao',code:'Fuxing',bg:'skyline',sky:['#8aa4d6','#f0d8c8']},
+  {c:'SWITZERLAND',from:'Zermatt',to:'ST. MORITZ',toF:'St. Moritz',code:'Glacier Express',bg:'alps',sky:['#5aa8e8','#eaf4fb']},
+  {c:'TAIWAN',from:'Taipei',to:'ZUOYING',toF:'Zuoying (Kaohsiung)',code:'THSR',bg:'city',sky:['#e9a56a','#f7e0c0']},
+  {c:'UNITED STATES',from:'Washington Union Station',to:'NEW YORK',toF:'New York Penn Station',code:'Acela',bg:'skyline',sky:['#4b5fa8','#f0a070']},
+  {c:'MOROCCO',from:'Tanger Ville',to:'CASABLANCA',toF:'Casa Voyageurs',code:'Al Boraq',bg:'mosque',sky:['#e08a6a','#f7dcc0']},
+  {c:'TURKEY',from:'Ankara Gar',to:'ISTANBUL',toF:'Istanbul Pendik',code:'YHT',bg:'mosque',sky:['#e9a56a','#fbe3b8']},
+  {c:'INDIA',from:'New Delhi',to:'MUMBAI',toF:'Mumbai Central',code:'Rajdhani',bg:'city',sky:['#f08a4b','#f9d6a0']}],
+ ship:[
+  {from:'Merak',to:'BAKAUHENI',toF:'Bakauheni',c:'INDONESIA',bg:'hills',sky:['#6ec3e8','#dff3d8']},
+  {from:'Batam Centre',to:'SINGAPORE',toF:'HarbourFront',c:'INDONESIA / SINGAPORE',bg:'mbs',sky:['#4aa6d8','#cdeef7']},
+  {from:'Dover',to:'CALAIS',toF:'Calais',c:'UNITED KINGDOM / FRANCE',bg:'coast',sky:['#9db4cc','#e6edf3']},
+  {from:'Piraeus',to:'SANTORINI',toF:'Thira',c:'GREECE',bg:'island',sky:['#4fb0ec','#e6f5fc']},
+  {from:'Helsinki',to:'TALLINN',toF:'Tallinn',c:'FINLAND / ESTONIA',bg:'city',sky:['#9bb5d8','#f0e6dc']},
+  {from:'Naples',to:'CAPRI',toF:'Marina Grande',c:'ITALY',bg:'island',sky:['#5db4e8','#fbe9c8']},
+  {from:'Ketapang',to:'GILIMANUK',toF:'Gilimanuk',c:'INDONESIA',bg:'temple',sky:['#f08a4b','#f9d6a0']},
+  {from:'Barcelona',to:'PALMA',toF:'Palma de Mallorca',c:'SPAIN',bg:'coast',sky:['#5db4e8','#fbe9c8']},
+  {from:'Hong Kong',to:'MACAU',toF:'Outer Harbour',c:'HONG KONG / MACAU',bg:'skyline',sky:['#4b5fa8','#f0a070']},
+  {from:'Tangier',to:'TARIFA',toF:'Tarifa',c:'MOROCCO / SPAIN',bg:'coast',sky:['#e9a56a','#f7e0c0']}],
+ rocket:[
+  {from:'Earth',to:'MOON',sub:'Moon · 384,400 km',pl:{c:['#cfcfd6','#7d7d88'],r:105,crater:1}},
+  {from:'Earth',to:'MARS',sub:'Solar System',pl:{c:['#e5845a','#8a3a22'],r:92,crater:1}},
+  {from:'Earth',to:'VENUS',sub:'Solar System',pl:{c:['#f1d38a','#b07a35'],r:98}},
+  {from:'Earth',to:'JUPITER',sub:'Solar System',pl:{c:['#e8c9a0','#a8693a'],r:130,bands:1}},
+  {from:'Earth',to:'SATURN',sub:'Solar System',pl:{c:['#efdca8','#b49055'],r:90,ring:1,bands:1}},
+  {from:'Earth',to:'EUROPA',sub:'Moon of Jupiter',pl:{c:['#eaf4ff','#8fb2d0'],r:88,crack:1}},
+  {from:'Earth',to:'NEPTUNE',sub:'Solar System',pl:{c:['#6aa0ff','#2a3fa8'],r:96}},
+  {from:'Earth',to:'PLUTO',sub:'Dwarf planet',pl:{c:['#e6cfb8','#8a6a58'],r:70}},
+  {from:'Earth',to:'PROXIMA B',sub:'Proxima b · 4.24 ly',pl:{c:['#c96a5a','#4a1a1a'],r:96,star:'#ff5a3c'}},
+  {from:'Earth',to:'TRAPPIST-1E',sub:'TRAPPIST-1e · 40 ly',pl:{c:['#7fc6c9','#2e5f77'],r:92,star:'#ff8a5a'}},
+  {from:'Earth',to:'KEPLER-452B',sub:'Kepler-452b · ~1,800 ly',pl:{c:['#9bd08a','#3a6a4a'],r:96,star:'#ffe49a'}},
+  {from:'Earth',to:'ANDROMEDA',sub:'Andromeda · 2.5 M ly',pl:{galaxy:1}}]
+};
+
+/* ================= STATE ================= */
+const DEF={mode:'auto',cap:20,follow:true,gift:true,big:100,likeMode:'viewer',likeN:20,ride:7,arr:8,max:0,speed:1};
+let cfg={...DEF};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem('lbo-cfg')||'{}'))}catch(e){}
+const S={theme:'plane',route:null,tripNo:0,code:'',gate:'',pax:[],queue:[],phase:'boarding',users:{},pool:0,likeTotal:0,start:0,lastRoute:{},rot:-1,looping:false,auto:null,gen:0};
+const sleep=ms=>sleep0(ms/(cfg.speed*(1+Math.max(0,S.queue.length-3)/4)));
+const T=()=>THEMES[S.theme];
+const nb=()=>T().bizCols.reduce((a,b)=>a+b,0);
+const ne=()=>T().cols.reduce((a,b)=>a+b,0);
+const cap=()=>Math.max(nb()+1,Math.min(120,cfg.cap|0));
+
+/* ================= AVATARS ================= */
+function hue(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h%360}
+function avHTML(u,extra=''){
+  const st=u.avatar?`background-image:url('${u.avatar}')`:`background:linear-gradient(135deg,hsl(${hue(u.name)} 70% 58%),hsl(${(hue(u.name)+40)%360} 65% 42%))`;
+  return `<div class="av ${extra}" style="${st}">${u.avatar?'':esc((u.name.replace(/^@/,'')[0]||'?').toUpperCase())}</div>`;
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+/* ================= BACKDROPS (window scene 576x290) ================= */
+function palm(x,y,s=1){return `<g transform="translate(${x} ${y}) scale(${s})"><path d="M0 0 Q4 -30 0 -60" stroke="#6b4a2a" stroke-width="5" fill="none"/><g fill="#3f8f4a"><path d="M0 -60 Q-30 -70 -45 -50 Q-20 -62 0 -60Z"/><path d="M0 -60 Q30 -70 45 -50 Q20 -62 0 -60Z"/><path d="M0 -60 Q-20 -90 -40 -85 Q-15 -78 0 -60Z"/><path d="M0 -60 Q20 -90 40 -85 Q15 -78 0 -60Z"/></g></g>`}
+function bldgs(seed,cols,base=246,hmin=40,hmax=150,x0=10,x1=566){let o='',x=x0,k=seed;while(x<x1){k=(k*9301+49297)%233280;const r=k/233280;const w=24+Math.floor(r*26),h=hmin+Math.floor(((k>>3)%100)/100*(hmax-hmin));o+=`<rect x="${x}" y="${base-h}" width="${w}" height="${h}" fill="${cols[(k>>5)%cols.length]}"/>`;for(let wy=base-h+8;wy<base-8;wy+=12)o+=`<rect x="${x+4}" y="${wy}" width="${w-8}" height="3" fill="rgba(255,255,255,.35)"/>`;x+=w+2}return o}
+const BG={
+ pyramids:()=>`<polygon points="110,246 240,92 370,246" fill="#e0a85c"/><polygon points="240,92 370,246 275,246" fill="#c98d45"/><polygon points="320,246 420,140 520,246" fill="#e8b873"/><polygon points="420,140 520,246 455,246" fill="#d19a52"/><polygon points="40,246 100,176 160,246" fill="#e3ae66"/>${palm(60,246,.8)}${palm(520,246,.7)}`,
+ temple:()=>{const half=d=>{const s=d;let o='';[[0,0,48,150],[3,-14,42,18],[8,-34,32,18],[13,-52,22,18]].forEach(([dx,dy,w,h])=>o+=`<rect x="${288+s*(30+dx)-(s<0?w:0)}" y="${246-h-dy-(dy?0:0)}" width="${w}" height="${h}" fill="#a2502f"/>`);return o};return `<polygon points="0,246 150,110 300,246" fill="#6aa56a"/><polygon points="250,246 420,90 576,246" fill="#58936a"/>${half(-1)}${half(1)}<rect x="258" y="226" width="60" height="20" fill="#e8d9b0"/>${palm(70,246)}${palm(515,246,.9)}`},
+ eiffel:()=>`<g fill="#6a5a50"><polygon points="288,30 266,246 280,246 288,150 296,246 310,246"/><rect x="272" y="118" width="32" height="7"/><rect x="266" y="176" width="44" height="8"/><polygon points="262,246 252,246 270,196 306,196 324,246 314,246 288,205"/></g><g fill="#c9b8a8">${bldgs(7,['#cdbfb2','#bfb0a2','#d8cbbd'],246,30,60,10,250)}${bldgs(11,['#cdbfb2','#bfb0a2','#d8cbbd'],246,30,60,330,566)}</g>`,
+ skyline:()=>`${bldgs(3,['#51608f','#3f4d7a','#6677a3'])}<polygon points="300,60 305,246 295,246" fill="#4a5a88"/><rect x="288" y="140" width="24" height="106" fill="#4a5a88"/>`,
+ city:()=>`${bldgs(5,['#b9a58e','#a8957f','#c9b8a2','#9a8a78'],246,30,110)}<polygon points="240,246 240,120 262,90 284,120 284,246" fill="#d8c8aa"/>`,
+ burj:()=>`${bldgs(9,['#c9a77a','#b99468','#d9bd92'],246,20,70)}<polygon points="288,10 296,246 280,246" fill="#e8dcc8"/><polygon points="288,10 292,246 288,246" fill="#bfb098"/>`,
+ fuji:()=>`<polygon points="40,246 288,60 536,246" fill="#7a8fb8"/><polygon points="288,60 245,100 270,94 288,110 306,92 330,100" fill="#fff"/><g fill="#f5a8c0"><circle cx="90" cy="190" r="18"/><circle cx="110" cy="205" r="14"/><circle cx="500" cy="195" r="20"/><circle cx="470" cy="210" r="13"/></g><rect x="86" y="205" width="5" height="41" fill="#6b4a3a"/><rect x="497" y="212" width="5" height="34" fill="#6b4a3a"/>`,
+ opera:()=>{let o='';[[170,60],[230,70],[300,64],[360,52]].forEach(([x,w])=>o+=`<path d="M${x} 246 Q${x+w*.3} 140 ${x+w} 246Z" fill="#fff" stroke="#dde3ee" stroke-width="2"/>`);return `<path d="M0 235 Q288 120 576 235" stroke="#6a7288" stroke-width="7" fill="none"/>${o}<rect x="150" y="240" width="270" height="8" fill="#e8d9b0"/>`},
+ bigben:()=>`<rect x="140" y="170" width="220" height="76" fill="#cdb48a"/><g fill="#b89a6a">${[160,200,240,280,320].map(x=>`<rect x="${x}" y="150" width="8" height="24"/>`).join('')}</g><rect x="400" y="80" width="46" height="166" fill="#d4ba8c"/><polygon points="400,80 423,20 446,80" fill="#8a7a5a"/><circle cx="423" cy="110" r="15" fill="#fff" stroke="#8a7a5a" stroke-width="3"/><line x1="423" y1="110" x2="423" y2="100" stroke="#333" stroke-width="2"/><line x1="423" y1="110" x2="430" y2="112" stroke="#333" stroke-width="2"/>`,
+ mbs:()=>`${bldgs(13,['#5a8ab0','#4a7aa0'],246,25,60,10,200)}${bldgs(17,['#5a8ab0','#4a7aa0'],246,25,60,380,566)}<g fill="#dfe8f0"><polygon points="215,246 232,70 252,70 245,246"/><polygon points="262,246 270,70 290,70 292,246"/><polygon points="308,246 318,70 338,70 355,246"/></g><path d="M200 66 Q288 52 376 66 L370 78 Q288 66 206 78Z" fill="#f4f7fa"/>`,
+ statue:()=>`<polygon points="0,246 200,170 330,246" fill="#4f9a5a"/><polygon points="230,246 380,60 576,246" fill="#3f8a50"/><g fill="#f4f4f0"><rect x="378" y="22" width="9" height="42"/><rect x="354" y="30" width="58" height="8"/><circle cx="382" cy="18" r="7"/></g>`,
+ mosque:()=>`<g fill="#ece0c8"><rect x="170" y="170" width="236" height="76"/><path d="M200 170 Q288 40 376 170Z"/><rect x="130" y="60" width="12" height="186"/><rect x="434" y="60" width="12" height="186"/></g><g fill="#c9b690"><polygon points="130,60 136,30 142,60"/><polygon points="434,60 440,30 446,60"/><path d="M210 170 Q288 70 366 170 L350 170 Q288 96 226 170Z"/></g>`,
+ palace:()=>`<polygon points="0,246 160,90 330,246" fill="#6d93a8"/><polygon points="250,246 430,70 576,246" fill="#5f8498"/><g><rect x="140" y="190" width="300" height="56" fill="#b8453a"/><path d="M100 190 Q290 140 480 190 L460 160 Q290 100 120 160Z" fill="#40505e"/><path d="M180 150 Q290 100 400 150 L380 120 Q290 70 200 120Z" fill="#40505e"/></g>`,
+ pagoda:()=>{let o='';[[0,70],[1,58],[2,46],[3,34]].forEach(([i,w])=>{const y=246-40-i*34;o+=`<rect x="${288-w/2+6}" y="${y}" width="${w-12}" height="34" fill="#a6432f"/><path d="M${288-w/2-14} ${y+2} Q288 ${y-12} ${288+w/2+14} ${y+2}Z" fill="#40505e"/>`});return `<polygon points="0,246 150,130 300,246" fill="#7ea58a"/><polygon points="300,246 470,110 576,246" fill="#6d9a7e"/>${o}<rect x="286" y="20" width="4" height="40" fill="#40505e"/><g fill="#f5a8c0"><circle cx="90" cy="200" r="20"/><circle cx="120" cy="215" r="14"/><circle cx="500" cy="205" r="18"/></g>`},
+ coast:()=>`<polygon points="0,246 0,120 120,150 200,246" fill="#b9a58a"/><rect x="60" y="80" width="14" height="46" fill="#f4f4f0"/><polygon points="58,80 67,62 76,80" fill="#c8483b"/><path d="M0 240 Q144 226 288 240 T576 240 L576 290 L0 290Z" fill="#3f93c8" opacity=".9"/>`,
+ island:()=>`<polygon points="0,246 0,110 140,100 330,246" fill="#b59a7e"/>${[[30,130],[60,120],[90,128],[120,112],[50,160],[85,150],[120,145],[160,170],[130,185]].map(([x,y])=>`<rect x="${x}" y="${y}" width="26" height="20" fill="#fbfbf8"/>`).join('')}<path d="M62 120 a13 11 0 0 1 26 0z" fill="#2a6fc0"/><path d="M122 112 a13 11 0 0 1 26 0z" fill="#2a6fc0"/><path d="M0 240 Q144 226 288 240 T576 240 L576 290 L0 290Z" fill="#2f86c8" opacity=".9"/>`,
+ alps:()=>`<polygon points="0,246 130,110 250,246" fill="#8aa0b8"/><polygon points="130,110 105,142 128,136 140,150 160,134 168,142" fill="#fff"/><polygon points="170,246 340,40 520,246" fill="#7a90ac"/><polygon points="340,40 305,92 330,84 346,106 366,82 385,92" fill="#fff"/><polygon points="430,246 520,130 576,200 576,246" fill="#8aa0b8"/>`,
+ hills:()=>`<path d="M0 246 Q120 130 260 210 T576 160 L576 246Z" fill="#5da05a"/><path d="M0 246 Q160 190 320 230 T576 210 L576 246Z" fill="#7fbf6a"/><g stroke="#4a8a48" stroke-width="3" opacity=".6">${[0,1,2,3,4,5].map(i=>`<path d="M${60+i*18} 246 Q${150+i*22} 190 ${260+i*24} 214" fill="none"/>`).join('')}</g>`
+};
+function stars(n,seed=1){let o='',k=seed;for(let i=0;i<n;i++){k=(k*9301+49297)%233280;const x=k%576;k=(k*9301+49297)%233280;const y=k%280;o+=`<circle cx="${x}" cy="${y}" r="${(k%3)?1:1.8}" fill="#fff" opacity="${.4+(k%6)/10}"/>`}return o}
+function planet(p){
+  if(p.galaxy)return `<defs><radialGradient id="gx"><stop offset="0" stop-color="#fff7d8"/><stop offset=".25" stop-color="#d9a8ff"/><stop offset="1" stop-color="rgba(60,40,140,0)"/></radialGradient></defs>${stars(70,5)}<g transform="rotate(-24 330 120)"><ellipse cx="330" cy="120" rx="250" ry="70" fill="url(#gx)"/><ellipse cx="330" cy="120" rx="170" ry="40" fill="none" stroke="#c7a2ff" stroke-width="3" opacity=".6"/></g>`;
+  const cx=410,cy=120,r=p.r;
+  let o=`<defs><radialGradient id="pg" cx=".35" cy=".3"><stop offset="0" stop-color="${p.c[0]}"/><stop offset="1" stop-color="${p.c[1]}"/></radialGradient><clipPath id="pc"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>${stars(80,3)}`;
+  if(p.star)o+=`<circle cx="70" cy="60" r="42" fill="${p.star}" opacity=".25"/><circle cx="70" cy="60" r="24" fill="${p.star}"/>`;
+  if(p.ring)o+=`<ellipse cx="${cx}" cy="${cy}" rx="${r*1.9}" ry="${r*.38}" fill="none" stroke="#d9c08a" stroke-width="14" opacity=".8" transform="rotate(-14 ${cx} ${cy})"/>`;
+  o+=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#pg)"/><g clip-path="url(#pc)">`;
+  if(p.bands)for(let i=-4;i<=4;i++)o+=`<rect x="${cx-r}" y="${cy+i*r/4.5}" width="${r*2}" height="${r/10}" fill="rgba(120,60,20,.28)"/>`;
+  if(p.crater)for(const [dx,dy,rr] of [[-30,-20,16],[24,14,22],[-10,38,12],[48,-34,10],[-52,26,10]])o+=`<circle cx="${cx+dx}" cy="${cy+dy}" r="${rr}" fill="rgba(0,0,0,.16)"/>`;
+  if(p.crack)for(const [a,b,c2,d] of [[-60,-30,40,40],[-20,-60,30,50],[-50,30,60,-20]])o+=`<line x1="${cx+a}" y1="${cy+b}" x2="${cx+c2}" y2="${cy+d}" stroke="#b05a3a" stroke-width="2" opacity=".6"/>`;
+  o+=`<circle cx="${cx+r*.35}" cy="${cy+r*.3}" r="${r}" fill="rgba(0,0,40,.35)"/></g>`;
+  if(p.ring)o+=`<path d="M${cx-r*1.9} ${cy+r*.2} Q${cx} ${cy+r*.75} ${cx+r*1.9} ${cy-r*.2}" stroke="#d9c08a" stroke-width="14" fill="none" opacity=".85" transform="rotate(-14 ${cx} ${cy})" clip-path="inset(50% 0 0 0)"/>`;
+  return o;
+}
+/* ground per theme */
+const GROUND={
+ plane:()=>`<rect y="244" width="576" height="46" fill="#8d8f99"/><g fill="#fff" opacity=".8">${[20,130,240,350,460].map(x=>`<rect x="${x}" y="268" width="60" height="4"/>`).join('')}</g>`,
+ train:()=>`<rect y="244" width="576" height="46" fill="#bdb6a8"/><rect y="236" width="576" height="8" fill="#3b3b40"/><rect y="270" width="576" height="5" fill="#f2c230"/>`,
+ ship:()=>`<rect y="214" width="576" height="76" fill="#2f78a8"/><g stroke="rgba(255,255,255,.5)" stroke-width="3" fill="none">${[[20,236],[140,252],[260,238],[380,256],[500,240],[60,270],[300,274]].map(([x,y])=>`<path d="M${x} ${y} q12 -8 24 0 t24 0"/>`).join('')}</g><rect y="268" width="576" height="22" fill="#7a5a3a"/>`,
+ rocket:()=>`<rect y="248" width="576" height="42" fill="#4a4a58"/><rect y="244" width="576" height="6" fill="#6a6a7a"/><g fill="#d9622b"><rect x="196" y="40" width="10" height="206"/><rect x="226" y="40" width="10" height="206"/>${[60,100,140,180,220].map(y=>`<rect x="196" y="${y}" width="40" height="5"/>`).join('')}<rect x="236" y="90" width="26" height="8"/></g>`
+};
+const VEH={
+ plane:t=>`<g id="veh"><path d="M118 205 L96 150 L140 150 L182 202Z" fill="${t.trim}"/><ellipse cx="290" cy="205" rx="168" ry="26" fill="#fff"/><path d="M130 212 Q290 232 452 212 L452 218 Q290 240 130 218Z" fill="${t.trim}"/><path d="M270 220 L340 254 L372 254 L330 212Z" fill="#dfe3ec"/><ellipse cx="300" cy="238" rx="24" ry="9" fill="#c9ced9"/><g fill="#5b6a95">${Array.from({length:12},(_,i)=>`<circle cx="${190+i*19}" cy="198" r="4"/>`).join('')}</g><path d="M420 195 Q448 196 456 207 L420 207Z" fill="#5b6a95"/></g>`,
+ train:t=>`<g id="veh"><path d="M60 238 L60 188 Q60 168 86 168 L400 168 Q478 170 520 226 L520 238Z" fill="#f4f6f8"/><rect x="60" y="206" width="460" height="10" fill="${t.trim}"/><g fill="#33425e">${Array.from({length:9},(_,i)=>`<rect x="${80+i*42}" y="180" width="30" height="18" rx="4"/>`).join('')}<path d="M440 180 L494 180 Q505 196 508 204 L440 204Z"/></g><g fill="#2a2a30"><circle cx="110" cy="240" r="9"/><circle cx="170" cy="240" r="9"/><circle cx="340" cy="240" r="9"/><circle cx="400" cy="240" r="9"/></g><rect x="200" y="160" width="60" height="6" fill="#444"/></g>`,
+ ship:t=>`<g id="veh"><path d="M70 214 L510 214 L466 258 L112 258Z" fill="#1e3a66"/><path d="M96 238 L488 238 L478 246 L106 246Z" fill="${t.biz}"/><rect x="130" y="184" width="320" height="30" fill="#fff"/><rect x="180" y="156" width="230" height="28" fill="#f0f3f7"/><rect x="262" y="128" width="86" height="28" fill="#fff"/><rect x="214" y="124" width="30" height="32" fill="#f2c230"/><rect x="214" y="124" width="30" height="8" fill="#222"/><g fill="#4a6aa0">${Array.from({length:14},(_,i)=>`<rect x="${142+i*22}" y="192" width="14" height="10" rx="2"/>`).join('')}${Array.from({length:9},(_,i)=>`<rect x="${192+i*24}" y="164" width="14" height="10" rx="2"/>`).join('')}<rect x="272" y="136" width="66" height="10" rx="2"/></g></g>`,
+ rocket:t=>`<g id="veh"><g id="flame"><path d="M270 250 Q288 330 306 250Z" fill="#ffb33d"/><path d="M278 250 Q288 300 298 250Z" fill="#fff3b0"/></g><path d="M260 60 Q288 -10 316 60Z" fill="#e5483f"/><rect x="260" y="58" width="56" height="168" rx="6" fill="#f6f7fa"/><rect x="260" y="104" width="56" height="10" fill="#e5483f"/><rect x="260" y="196" width="56" height="10" fill="#e5483f"/><circle cx="288" cy="140" r="17" fill="#33425e" stroke="#c9ced9" stroke-width="4"/><circle cx="283" cy="135" r="5" fill="rgba(255,255,255,.5)"/><path d="M260 190 L228 240 L260 226Z M316 190 L348 240 L316 226Z" fill="#e5483f"/><rect x="266" y="226" width="44" height="22" rx="3" fill="#9aa1b4"/></g>`
+};
+function windowSVG(t,r,withVeh=true){
+  let bg='';
+  if(t.id==='rocket')bg=`<rect width="576" height="290" fill="#0a0b1e"/>${planet(r.pl)}`;
+  else bg=`<defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${r.sky[0]}"/><stop offset="1" stop-color="${r.sky[1]}"/></linearGradient></defs><rect width="576" height="290" fill="url(#sk)"/><circle cx="470" cy="70" r="30" fill="#fff6d0" opacity=".85"/>${(BG[r.bg]||BG.city)()}`;
+  const mull=`<g fill="${t.id==='rocket'?'#1b2140':'#2b3350'}"><rect width="576" height="6"/><rect y="284" width="576" height="6"/>${[0,142,284,426,570].map(x=>`<rect x="${x}" width="6" height="290"/>`).join('')}</g>`;
+  return `<svg viewBox="0 0 576 290" width="576" height="290" style="position:absolute;left:0;top:150px">${bg}${GROUND[t.id]()}${withVeh?VEH[t.id](t):''}${withVeh?mull:''}</svg>`;
+}
+/* ================= TERMINAL ================= */
+function hostSVG(t){
+  const skin='#f2c9a0';
+  let hat='';
+  if(t.hat==='peak')hat=`<path d="M-26 -34 Q0 -62 26 -34 L28 -26 L-28 -26Z" fill="${t.coat}"/><rect x="-30" y="-27" width="60" height="6" rx="3" fill="#111"/><circle cx="0" cy="-40" r="5" fill="${t.trim}"/>`;
+  if(t.hat==='flat')hat=`<rect x="-26" y="-42" width="52" height="16" rx="4" fill="${t.coat}"/><rect x="-26" y="-32" width="52" height="5" fill="${t.trim}"/><rect x="-30" y="-27" width="60" height="5" rx="3" fill="#111"/>`;
+  if(t.hat==='sailor')hat=`<path d="M-28 -28 Q-26 -56 0 -56 Q26 -56 28 -28Z" fill="#fff"/><rect x="-30" y="-30" width="60" height="7" rx="3" fill="${t.trim}"/><circle cx="0" cy="-40" r="5" fill="${t.biz}"/>`;
+  if(t.hat==='helmet')hat=`<circle cx="0" cy="-8" r="34" fill="#ffffff" opacity=".35" stroke="#dfe3ee" stroke-width="5"/><rect x="-34" y="-12" width="68" height="8" fill="#dfe3ee"/>`;
+  const coat=t.id==='ship'?'#fff':t.coat;
+  return `<g id="host" transform="translate(288 52)">
+  <g class="armL"><rect x="-58" y="14" width="18" height="52" rx="9" fill="${coat}" transform="rotate(8 -49 14)"/><circle cx="-54" cy="70" r="8" fill="${skin}"/></g>
+  <g class="armR"><rect x="40" y="14" width="18" height="52" rx="9" fill="${coat}" transform="rotate(-8 49 14)"/><circle cx="54" cy="70" r="8" fill="${skin}"/></g>
+  <path d="M-44 28 Q-44 8 -22 6 L22 6 Q44 8 44 28 L46 90 L-46 90Z" fill="${coat}"/>
+  <path d="M-10 6 L0 36 L10 6Z" fill="#fff"/><rect x="-3" y="14" width="6" height="22" fill="${t.trim}"/>
+  ${t.id==='ship'?`<rect x="-44" y="40" width="88" height="5" fill="${t.trim}"/>`:`<circle cx="-24" cy="26" r="3" fill="${t.trim}"/><circle cx="24" cy="26" r="3" fill="${t.trim}"/>`}
+  <circle cx="0" cy="-10" r="24" fill="${skin}"/>
+  <circle cx="-9" cy="-10" r="2.6" fill="#222"/><circle cx="9" cy="-10" r="2.6" fill="#222"/><path d="M-8 2 Q0 9 8 2" stroke="#8a4a3a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  ${hat}</g>`;
+}
+function terminalSVG(t,r){
+  const gate=S.gate;
+  const sign=(x,w,label,c,tc)=>`<rect x="${x}" y="134" width="${w}" height="40" rx="8" fill="${c}"/><text x="${x+w/2}" y="161" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="600" font-size="19" fill="${tc}" letter-spacing="1.5">${label}</text>`;
+  const dark=t.id==='rocket';
+  return `<svg viewBox="0 0 576 584" width="576" height="584" style="position:absolute;left:0;top:440px">
+  <rect width="576" height="584" fill="${t.floor}"/>
+  <rect width="576" height="206" fill="${t.wall}"/>
+  <rect width="576" height="12" fill="rgba(0,0,0,.22)"/>
+  <g stroke="rgba(0,0,0,.07)" stroke-width="2">${Array.from({length:8},(_,i)=>`<line x1="0" y1="${230+i*52}" x2="576" y2="${230+i*52}"/>`).join('')}</g>
+  <polygon points="${t.id==='plane'?'':''}" />
+  <polygon points="120,584 4,584 150,206 190,206" fill="${t.eco}" opacity=".0"/>
+  <polygon points="40,584 262,584 218,206 124,206" fill="${t.eco}"/>
+  <polygon points="314,584 536,584 452,206 358,206" fill="${t.biz}"/>
+  <g stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-dasharray="14 12"><line x1="151" y1="584" x2="171" y2="206"/><line x1="425" y1="584" x2="405" y2="206"/></g>
+  <rect x="60" y="112" width="456" height="16" rx="6" fill="${t.counterTop}"/>
+  <rect x="60" y="124" width="456" height="82" rx="8" fill="${t.counter}"/>
+  ${sign(86,170,t.l1,t.eco,'#fff')}${sign(320,170,t.l2,t.biz,'#1b1405')}
+  <rect x="348" y="56" width="78" height="40" rx="8" fill="${dark?'#0a0c1c':'#171f40'}"/><text x="387" y="72" text-anchor="middle" font-family="Inter,sans-serif" font-weight="600" font-size="9" fill="#9fb0e8" letter-spacing="1.2">${t.gateL}</text><text x="387" y="90" text-anchor="middle" font-family="DM Mono,monospace" font-weight="500" font-size="20" fill="${t.tileFg}">${gate}</text>
+  <rect x="20" y="40" width="82" height="22" rx="5" fill="${t.counter}"/><text x="61" y="56" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="600" font-size="13" fill="#fff" letter-spacing="1">${t.id==='rocket'?'MESS':t.id==='ship'?'DECK BAR':'CAFÉ'}</text>
+  <rect x="474" y="40" width="82" height="22" rx="5" fill="${t.counter}"/><text x="515" y="56" text-anchor="middle" font-family="Fredoka,sans-serif" font-weight="600" font-size="13" fill="#fff" letter-spacing="1">LOUNGE</text>
+  <g fill="#3f8f4a"><ellipse cx="30" cy="112" rx="14" ry="26"/><ellipse cx="48" cy="118" rx="12" ry="22"/></g><rect x="26" y="130" width="28" height="22" rx="4" fill="#b8683a"/>
+  <g fill="#3f8f4a"><ellipse cx="546" cy="112" rx="14" ry="26"/><ellipse cx="528" cy="118" rx="12" ry="22"/></g><rect x="522" y="130" width="28" height="22" rx="4" fill="#b8683a"/>
+  ${hostSVG(t)}
+  <g>${[[14,556,'#c8483b'],[40,566,'#2f7bd4'],[500,560,'#2fa86a'],[530,552,'#f2b53b']].map(([x,y,c])=>`<rect x="${x}" y="${y}" width="22" height="${584-y}" rx="4" fill="${c}"/>`).join('')}</g>
+  </svg>`;
+}
+
+/* ================= SCENE RENDER ================= */
+const stage=$('#stage');
+stage.innerHTML=`<div id="bgLayer"></div><div id="board"><div class="r1"><span id="bTitle"></span><span class="chip" id="bChip"></span></div><div class="r2"><div id="tiles"></div><div id="codebox"></div></div><div id="routeLine"></div><div id="prog"><span id="progT"></span><div id="bar"><div id="barFill"></div></div></div></div><div id="toast"></div><div id="lane"></div><div id="pass"></div><div id="likeBar"></div><div id="interior"></div><div id="arrival"></div><div id="fx"></div><div id="banner"></div>`;
+const L={bg:$('#bgLayer'),board:$('#board'),tiles:$('#tiles'),lane:$('#lane'),pass:$('#pass'),toast:$('#toast'),int:$('#interior'),arr:$('#arrival'),fx:$('#fx'),banner:$('#banner'),likeBar:$('#likeBar')};
+
+function renderScene(){
+  const t=T(),r=S.route;
+  L.bg.innerHTML=windowSVG(t,r)+terminalSVG(t,r);
+  L.board.style.background=t.bg;
+  L.board.style.setProperty('--tilebg',t.tileBg);L.board.style.setProperty('--tilefg',t.tileFg);L.board.style.setProperty('--barc',t.barC);
+  $('#bTitle').textContent=t.board;
+  $('#codebox').innerHTML=`<small>${t.codeL}</small>${esc(S.code)}<small style="margin-top:3px">${t.gateL}</small>${esc(S.gate)}`;
+  const sub=t.id==='rocket'?`${r.from} → ${r.sub}`:t.id==='plane'?`${r.from} (${r.fc}) → ${r.to} (${r.tc})`:`${r.from} → ${r.toF} · ${r.c}`;
+  $('#routeLine').textContent=sub;
+  setTiles(r.to);
+  renderBoardCount();
+}
+let curTiles='';
+function setTiles(word){
+  const w=word.toUpperCase().padEnd(8,' ');
+  const old=curTiles.padEnd(w.length,' ');
+  L.tiles.innerHTML=[...w].map((ch,i)=>`<div class="tile ${old[i]!==ch?'flip':''}" style="animation-delay:${i*45}ms">${ch===' '?'&nbsp;':esc(ch)}</div>`).join('');
+  curTiles=word.toUpperCase();
+}
+function renderBoardCount(){
+  const t=T(),n=S.pax.length,c=cap(),left=c-n;
+  const chip=$('#bChip');
+  let txt='NOW BOARDING';
+  if(S.phase!=='boarding')txt=S.phase==='arrived'?t.arr:'DEPARTED';
+  else if(left<=0)txt='DEPARTING';
+  else if(left===1)txt='1 SEAT LEFT';
+  else if(left<=3)txt=`${left} SEATS LEFT`;
+  else if(left<=Math.max(5,c*.1))txt='FINAL CALL';
+  chip.textContent=txt;chip.style.background=t.chipC;chip.style.color=t.chipT;
+  $('#progT').textContent=`BOARDED ${n} / ${c}`;
+  $('#barFill').style.width=Math.min(100,n/c*100)+'%';
+  renderLikeBar();
+}
+function renderLikeBar(){
+  if(cfg.likeMode==='off'){L.likeBar.style.display='none';return}
+  L.likeBar.style.display='flex';
+  const N=Math.max(1,cfg.likeN|0);
+  const val=cfg.likeMode==='pool'?S.pool:0;
+  L.likeBar.innerHTML=cfg.likeMode==='pool'
+    ?`<span>♥ ${S.likeTotal}</span><div class="lb"><i style="width:${val/N*100}%"></i></div><span>${val}/${N} untuk 1 tiket</span>`
+    :`<span>♥ ${S.likeTotal}</span><div class="lb"><i style="width:100%;opacity:.5"></i></div><span>${N} like = 1 tiket</span>`;
+}
+
+/* ================= TRIPS ================= */
+function pickTheme(){
+  if(cfg.mode!=='auto')return cfg.mode;
+  S.rot=(S.rot+1)%ORDER.length;return ORDER[S.rot];
+}
+function newTrip(forceTheme){
+  S.gen++;
+  S.theme=forceTheme||pickTheme();
+  const list=ROUTES[S.theme];
+  let r;do{r=rnd(list)}while(list.length>1&&S.lastRoute[S.theme]===r.to);
+  S.lastRoute[S.theme]=r.to;S.route=r;
+  const t=T();
+  S.gate=rnd(t.gates);
+  S.code=t.id==='plane'?'SL '+(100+Math.floor(Math.random()*890)):t.id==='train'?r.code:t.id==='ship'?'MV '+(10+Math.floor(Math.random()*89)):'SX-'+(1+Math.floor(Math.random()*98));
+  S.pax=[];S.users={};S.pool=0;S.phase='boarding';S.tripNo++;S.start=Date.now();
+  curTiles='';
+  L.int.classList.remove('show');L.arr.classList.remove('show');
+  L.lane.innerHTML='';L.pass.classList.remove('show','stamped');
+  renderScene();
+  setTimeout(()=>{L.int.innerHTML='';L.arr.innerHTML=''},700);
+  loop();
+}
+async function depart(manual){
+  if(S.phase!=='boarding'||!S.pax.length)return;
+  S.phase='departing';renderBoardCount();
+  const gen=S.gen;
+  const t=T();
+  const v=$('#veh');if(v)v.classList.add('go-'+t.id);
+  await sleep0(manual?1500:1700);
+  if(gen!==S.gen)return;
+  showInterior();
+  await sleep0(cfg.ride*1000);
+  if(gen!==S.gen)return;
+  showArrival();
+  await sleep0(cfg.arr*1000);
+  if(gen!==S.gen)return;
+  newTrip();
+}
+function seatPos(i){const b=nb();if(i<b)return{row:0,col:i,biz:true};const k=i-b,n=ne();return{row:1+Math.floor(k/n),col:k%n,biz:false}}
+function seatLabel(i){const p=seatPos(i);return `${p.row+1}${LET[p.col]}`}
+function colX(cols,w,col){const groups=cols.length,slots=cols.reduce((a,b)=>a+b,0)+(groups-1)*.7,sw=w/slots;let idx=0,x=0;for(let g=0;g<groups;g++){for(let c=0;c<cols[g];c++){if(idx===col)return{cx:x+sw/2,sw};idx++;x+=sw}x+=sw*.7}return{cx:0,sw}}
+function shellSVG(t,W,H,nose){
+  const c=t.id;
+  if(c==='plane')return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0"><path d="M${W*.18} ${nose+60} L0 ${nose+150} L0 ${nose+190} L${W*.18} ${nose+170}Z M${W*.82} ${nose+60} L${W} ${nose+150} L${W} ${nose+190} L${W*.82} ${nose+170}Z" fill="#dfe6f2" stroke="#b9c4d8" stroke-width="3"/><path d="M${W*.16} ${H-10} L${W*.16} ${H-60} L${W*.02} ${H-30}Z M${W*.84} ${H-10} L${W*.84} ${H-60} L${W*.98} ${H-30}Z" fill="#dfe6f2"/><path d="M${W*.18} ${H-16} L${W*.18} ${nose} Q${W*.18} 0 ${W/2} 0 Q${W*.82} 0 ${W*.82} ${nose} L${W*.82} ${H-16} Q${W/2} ${H+4} ${W*.18} ${H-16}Z" fill="#f4f7fc" stroke="#c9d3e6" stroke-width="4"/><rect x="${W/2-62}" y="26" width="52" height="40" rx="14" fill="#233b6d"/><rect x="${W/2+10}" y="26" width="52" height="40" rx="14" fill="#233b6d"/></svg>`;
+  if(c==='train')return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0"><rect x="${W*.1}" y="0" width="${W*.8}" height="${H}" rx="46" fill="#f4f6f8" stroke="#c4cad4" stroke-width="4"/><rect x="${W*.1+14}" y="16" width="${W*.8-28}" height="${nose-10}" rx="30" fill="#33425e"/><rect x="${W*.1}" y="${nose+4}" width="${W*.8}" height="8" fill="${t.trim}"/></svg>`;
+  if(c==='ship')return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0"><path d="M${W/2} 0 Q${W*.88} ${nose*.8} ${W*.9} ${nose+40} L${W*.9} ${H-30} Q${W*.9} ${H} ${W*.7} ${H} L${W*.3} ${H} Q${W*.1} ${H} ${W*.1} ${H-30} L${W*.1} ${nose+40} Q${W*.12} ${nose*.8} ${W/2} 0Z" fill="#f6f8fb" stroke="#1e3a66" stroke-width="8"/><path d="M${W/2} 14 Q${W*.82} ${nose*.8} ${W*.84} ${nose+40} L${W*.16} ${nose+40} Q${W*.18} ${nose*.8} ${W/2} 14Z" fill="#b0803f" opacity=".65"/></svg>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0"><path d="M${W*.2} ${H-30} L0 ${H} L0 ${H-90} L${W*.2} ${H-170}Z M${W*.8} ${H-30} L${W} ${H} L${W} ${H-90} L${W*.8} ${H-170}Z" fill="#e5483f"/><path d="M${W*.2} ${H-20} L${W*.2} ${nose} Q${W*.2} ${nose*.3} ${W/2} 0 Q${W*.8} ${nose*.3} ${W*.8} ${nose} L${W*.8} ${H-20}Z" fill="#f6f7fa" stroke="#c4cad4" stroke-width="4"/><path d="M${W*.3} ${nose*.55} Q${W/2} -14 ${W*.7} ${nose*.55}Z" fill="#e5483f"/><rect x="${W*.2}" y="${nose-4}" width="${W*.6}" height="8" fill="#e5483f"/><rect x="${W*.28}" y="${H-24}" width="${W*.44}" height="22" rx="4" fill="#9aa1b4"/></svg>`;
+}
+function showInterior(){
+  const t=T(),r=S.route,n=S.pax.length,c=cap();
+  S.phase='departed';renderBoardCount();
+  const eco=Math.max(0,c-nb()),rows=1+Math.ceil(eco/ne());
+  const W=t.id==='rocket'?340:388;
+  const nose=t.id==='rocket'?200:t.id==='train'?70:t.id==='ship'?150:140;
+  const availH=1024-90-nose-70;
+  const cellH=Math.min(48,availH/rows);
+  const H=nose+rows*cellH+70;
+  const seatW=W*(t.id==='rocket'?.5:t.id==='train'?.64:.58),seatX=(W-seatW)/2;
+  const left=(576-W)/2,top=Math.max(84,(1024-H)/2+30);
+  let seats='';
+  for(let i=0;i<c;i++){
+    const p=seatPos(i),cols=p.biz?t.bizCols:t.cols;
+    const {cx,sw}=colX(cols,seatW,p.col);
+    const size=Math.min(sw,cellH*(p.biz?1.25:1))*.88;
+    const x=seatX+cx-size/2,y=nose+p.row*cellH+(cellH-size)/2+(p.biz?0:0);
+    const pax=S.pax.find(a=>a.seat===i);
+    seats+=`<div class="seat ${pax?'pop':''}" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px;font-size:${size}px;${pax?`animation-delay:${i*25}ms`:'opacity:.55'};${p.biz?'background:'+t.biz:''}">${pax?avHTML(pax.u,'').replace('class="av ','class="av ').replace('<div','<div style="animation-delay:'+i*30+'ms"'):''}</div>`;
+  }
+  let scen='';
+  const cnt=t.scene==='stars'?36:t.scene==='cloud'?10:t.scene==='poles'?9:18;
+  for(let i=0;i<cnt;i++){
+    const dur=t.scene==='stars'?1.2+Math.random()*1.4:t.scene==='poles'?3.2:4+Math.random()*4;
+    const del=-Math.random()*dur;
+    if(t.scene==='cloud')scen+=`<div class="sc" style="left:${Math.random()*520}px;width:${90+Math.random()*90}px;height:${34+Math.random()*24}px;background:#fff;border-radius:40px;opacity:.85;animation-duration:${dur}s;animation-delay:${del}s"></div>`;
+    else if(t.scene==='poles')scen+=`<div class="sc" style="left:0;width:576px;height:10px;top:${i*110}px;background:rgba(0,0,0,.18);animation-duration:${dur}s;animation-delay:${-i*dur/cnt}s"></div>`;
+    else if(t.scene==='waves')scen+=`<div class="sc" style="left:${Math.random()*540}px;width:${30+Math.random()*30}px;height:5px;border-radius:5px;background:rgba(255,255,255,.55);animation-duration:${dur}s;animation-delay:${del}s"></div>`;
+    else scen+=`<div class="sc" style="left:${Math.random()*570}px;width:2px;height:${30+Math.random()*60}px;background:linear-gradient(#fff,transparent);animation-duration:${dur}s;animation-delay:${del}s"></div>`;
+  }
+  const bgc=t.id==='rocket'?'linear-gradient(#0a0b1e,#1b1450)':t.id==='ship'?'linear-gradient(#2f86c8,#7cc6ea)':`linear-gradient(${r.sky[0]},${r.sky[1]})`;
+  L.int.innerHTML=`<div style="position:absolute;inset:0;background:${bgc}"></div><div id="scenery">${scen}</div><div id="intBar">${esc(S.code)} · ${esc(r.to)} · ${n} ${t.noun}</div><div id="intMsg">${t.intMsg}</div><div id="cab" style="left:${left}px;top:${top}px;width:${W}px;height:${H}px;--seatbg:${t.seatBg}">${shellSVG(t,W,H,nose)}${seats}</div>`;
+  requestAnimationFrame(()=>L.int.classList.add('show'));
+}
+function ranked(){return [...S.pax].sort((a,b)=>(b.u.dia-a.u.dia)||(b.u.likes-a.u.likes)||(a.order-b.order))}
+function showArrival(){
+  const t=T(),r=S.route,n=S.pax.length;
+  S.phase='arrived';renderBoardCount();
+  const top=ranked().slice(0,3);
+  const sub=t.id==='plane'?r.tc:t.id==='rocket'?'EARTH → '+r.to:r.c;
+  const art=windowSVG(t,r,false).replace(/style="[^"]*"/,'preserveAspectRatio="xMidYMid slice"');
+  L.arr.innerHTML=`<div class="card"><div class="art">${art}<div class="tag">${t.arr}</div><div class="stampA">${t.arr}</div><h2>${esc(r.to)}</h2></div><div class="meta">${esc(t.codeL)} ${esc(S.code)} · ${n} ${t.noun} · ${esc(sub)}</div><div class="topT">${t.topT}</div>${top.map((p,i)=>`<div class="tp"><span class="rk">${i+1}</span>${avHTML(p.u)}<span>${esc(p.u.name)}</span><span class="sn">${t.seat}<br>${seatLabel(p.seat)}</span></div>`).join('')}<div style="height:6px"></div></div>`;
+  L.int.classList.remove('show');
+  requestAnimationFrame(()=>L.arr.classList.add('show'));
+}
+
+/* ================= EVENTS ================= */
+function user(ev){
+  const key=ev.user||ev.nickname||'viewer';
+  if(!S.users[key])S.users[key]={name:ev.nickname||ev.user||'viewer',avatar:ev.avatar||'',likes:0,dia:0,boarded:false,key};
+  const u=S.users[key];if(ev.avatar&&!u.avatar)u.avatar=ev.avatar;return u;
+}
+function push(ev){
+  if(!ev||!ev.type)return;
+  if(S.queue.length>80)S.queue=S.queue.filter(e=>e.type!=='like').slice(-60);
+  S.queue.push(ev);loop();
+}
+async function loop(){
+  if(S.looping)return;S.looping=true;
+  try{
+    while(S.phase==='boarding'&&S.queue.length){
+      const ev=S.queue.shift();
+      await handle(ev);
+      if(S.phase==='boarding'&&S.pax.length>=cap()){await sleep0(900);depart();break}
+    }
+  }finally{S.looping=false}
+}
+function toast(u,msg){
+  L.toast.innerHTML=`<div class="toastPill">${avHTML(u).replace('class="av ','class="av ').replace('<div','<div style="width:30px;height:30px;font-size:14px;border-width:2px"')}<b>${esc(u.name)}</b><i>♥</i><span>${msg}</span></div>`;
+}
+async function handle(ev){
+  const u=user(ev),t=T();
+  if(ev.type==='follow'){
+    if(!cfg.follow)return;
+    if(u.boarded){toast(u,'Thanks for the follow');return}
+    toast(u,'Thanks for the follow');await board(u,false);
+  }else if(ev.type==='gift'){
+    const d=Math.max(1,ev.diamonds|0||1);u.dia+=d;
+    const big=d>=cfg.big;
+    if(cfg.gift){
+      if(u.boarded){toast(u,'Thanks for the gift');const p=S.pax.find(a=>a.u===u);if(p&&p.seat>=nb()){const f=freeSeat(true);if(f!==-1){p.seat=f;}}}
+      else{toast(u,'Thanks for the gift');await board(u,true)}
+    }
+    if(big){fiesta();await sleep0(1400)}
+  }else if(ev.type==='like'){
+    const k=Math.max(1,ev.count|0||1);S.likeTotal+=k;u.likes+=k;
+    if(cfg.likeMode==='viewer'){
+      if(!u.boarded&&u.likes>=cfg.likeN){toast(u,t.welcome);await board(u,false)}else renderLikeBar();
+    }else if(cfg.likeMode==='pool'){
+      S.pool+=k;
+      while(S.pool>=cfg.likeN&&S.phase==='boarding'){S.pool-=cfg.likeN;if(!u.boarded){toast(u,t.welcome);await board(u,false)}else break}
+      renderLikeBar();
+    }
+  }
+}
+function freeSeat(biz){
+  const used=new Set(S.pax.map(p=>p.seat)),c=cap(),b=nb();
+  const bizTry=()=>{for(let i=0;i<b;i++)if(!used.has(i)&&i<c)return i;return -1};
+  const ecoTry=()=>{for(let i=b;i<c;i++)if(!used.has(i))return i;return -1};
+  if(biz){const s=bizTry();return s!==-1?s:ecoTry()}
+  const s=ecoTry();return s!==-1?s:bizTry();
+}
+async function board(u,biz){
+  const seat=freeSeat(biz);if(seat===-1)return;
+  const t=T();
+  const isBiz=seat<nb();
+  u.boarded=true;
+  const gen=S.gen;
+  // walker
+  const w=document.createElement('div');w.className='walker';
+  w.innerHTML=avHTML(u)+`<div class="nm">${esc(u.name)}</div>`;
+  const x0=isBiz?426:150,x1=isBiz?406:170;
+  w.style.transition='none';w.style.transform=`translate(${x0-23}px,990px) scale(1)`;
+  L.lane.appendChild(w);
+  await sleep0(30);
+  w.style.transition='';w.style.transform=`translate(${x1-23}px,668px) scale(.78)`;
+  await sleep(950);
+  if(gen!==S.gen){w.remove();return}
+  $('#host').classList.remove('wave');void $('#host').getBoundingClientRect();$('#host').classList.add('wave');
+  // pass
+  L.pass.innerHTML=`<div class="ph" style="background:${t.passC}"><span>${t.pass}</span><span>${t.id==='plane'?'✈':t.id==='train'?'▮▮▶':t.id==='ship'?'⚓':'▲'}</span></div><div class="pb">${avHTML(u)}<div style="min-width:0"><div class="f">PASSENGER</div><div class="v">${esc(u.name)}</div><div class="f" style="margin-top:8px">DESTINATION</div><div class="dest">${esc(S.route.to)}</div><div class="meta"><div><div class="f">${t.codeL}</div><div class="v" style="font-size:16px">${esc(S.code)}</div></div><div><div class="f">${t.seat}</div><div class="v" style="font-size:16px">${seatLabel(seat)}</div></div></div></div><div class="stamp">BOARDED</div></div>`;
+  L.pass.classList.remove('stamped');L.pass.classList.add('show');
+  await sleep0(280/cfg.speed);L.pass.classList.add('stamped');
+  S.pax.push({u,seat,order:S.pax.length});
+  renderBoardCount();
+  await sleep(1150);
+  L.pass.classList.remove('show');
+  w.style.transform=`translate(${288-12}px,330px) scale(.3)`;w.style.opacity='0';
+  await sleep(420);w.remove();
+}
+
+/* ================= FX ================= */
+function fiesta(){
+  const t=T();
+  L.banner.textContent=t.fiesta;L.banner.classList.remove('go');void L.banner.offsetWidth;L.banner.classList.add('go');
+  const add=(el,ms)=>{L.fx.appendChild(el);setTimeout(()=>el.remove(),ms)};
+  const cols=['#ff4d6d','#ffb703','#3a86ff','#8ac926','#b86bff','#fb5607'];
+  if(t.id==='plane')for(let i=0;i<26;i++){const b=document.createElement('div');b.className='balloon';const d=3.5+Math.random()*2.5;b.style.cssText=`left:${Math.random()*540}px;background:${rnd(cols)};animation-duration:${d}s;animation-delay:${Math.random()*1.2}s;--dx:${(Math.random()-.5)*120}px`;add(b,7500)}
+  else if(t.id==='train')for(let i=0;i<70;i++){const b=document.createElement('div');b.className='conf';const d=2.2+Math.random()*2;b.style.cssText=`left:${Math.random()*570}px;background:${rnd(cols)};animation-duration:${d}s;animation-delay:${Math.random()*1.2}s;--dx:${(Math.random()-.5)*160}px;--rot:${Math.random()*900}deg`;add(b,5500)}
+  else if(t.id==='ship')for(let k=0;k<5;k++){const cx=80+Math.random()*420,cy=180+Math.random()*220,c=rnd(cols);setTimeout(()=>{for(let i=0;i<22;i++){const s=document.createElement('div');s.className='spark';const a=i/22*Math.PI*2,r=60+Math.random()*50;s.style.cssText=`left:${cx}px;top:${cy}px;background:${c};--sx:${Math.cos(a)*r}px;--sy:${Math.sin(a)*r+20}px`;add(s,1300)}},k*380)}
+  else for(let i=0;i<9;i++){const m=document.createElement('div');m.className='meteor';m.style.cssText=`left:${-100+Math.random()*400}px;top:${Math.random()*500}px;animation-delay:${Math.random()*1.6}s`;add(m,3200)}
+}
+
+/* ================= DEMO + SETTINGS ================= */
+const NAMES=['rina.aja','budi_santoso','mayaaa','kiki.official','dewi_lestari','fajar99','nanaaa','agus.w','sari_ayu','bimo','putri.mei','yoga_ps','citra','ardi.k','lala.land','rafi','tiara','dimas_x','nia','joko_','salsa.b','ega','wulan','hendra','tasya','reza.m','indah','faisal','mega','bayu'];
+let fake=0;
+const rname=()=>{const n=rnd(NAMES);return Math.random()<.4?n+Math.floor(Math.random()*90):n};
+const evF=()=>({type:'follow',user:'u'+(++fake),nickname:rname()});
+const evG=big=>({type:'gift',user:'u'+(++fake),nickname:rname(),giftName:big?'Universe':'Rose',diamonds:big?Math.max(cfg.big,500):1+Math.floor(Math.random()*20)});
+$('#bFollow').onclick=()=>push(evF());
+$('#bGift').onclick=()=>push(evG(false));
+$('#bBig').onclick=()=>push(evG(true));
+$('#bLike').onclick=()=>{const k='u'+(++fake),nm=rname();push({type:'like',user:k,nickname:nm,count:10})};
+$('#bFill').onclick=()=>{for(let i=0;i<10;i++)push(Math.random()<.25?evG(false):evF())};
+$('#bDepart').onclick=()=>depart(true);
+$('#bNext').onclick=()=>newTrip();
+$('#bAuto').onclick=function(){
+  if(S.auto){clearInterval(S.auto);S.auto=null;this.textContent='Auto demo: mati';this.classList.remove('on');return}
+  this.textContent='Auto demo: nyala';this.classList.add('on');
+  S.auto=setInterval(()=>{const r=Math.random();if(r<.4)push(evF());else if(r<.55)push(evG(false));else if(r<.58)push(evG(true));else{const k='u'+(++fake);push({type:'like',user:k,nickname:rname(),count:5+Math.floor(Math.random()*20)})}},1400)};
+const bind=(id,key,type)=>{const el=$(id);
+  if(type==='check')el.checked=!!cfg[key];else el.value=cfg[key];
+  el.onchange=()=>{cfg[key]=type==='check'?el.checked:type==='num'?Math.max(+el.min||0,+el.value||0):type==='f'?parseFloat(el.value):el.value;if(type==='num')el.value=cfg[key];
+    try{localStorage.setItem('lbo-cfg',JSON.stringify(cfg))}catch(e){}
+    if(key==='mode'&&cfg.mode!=='auto'&&cfg.mode!==S.theme&&S.phase==='boarding'&&!S.pax.length)newTrip(cfg.mode);
+    renderBoardCount()}};
+bind('#cTheme','mode');bind('#cCap','cap','num');bind('#cFollow','follow','check');bind('#cGift','gift','check');bind('#cBig','big','num');
+bind('#cLikeMode','likeMode');bind('#cLikeN','likeN','num');bind('#cRide','ride','num');bind('#cArr','arr','num');bind('#cMax','max','num');bind('#cSpeed','speed','f');
+
+/* ================= LAYOUT / BOOT ================= */
+function fit(){
+  const bare=document.body.classList.contains('bare');
+  const W=innerWidth,H=innerHeight;
+  let aw,ah;
+  if(bare){aw=W;ah=H}else if(W<=760){aw=Math.min(W-32,420);ah=H*.82}else{aw=W-380-60;ah=H-24}
+  const k=Math.max(.2,Math.min(aw/576,ah/1024));
+  const sw=$('#stageWrap');sw.style.width=576*k+'px';sw.style.height=1024*k+'px';stage.style.transform=`scale(${k})`;
+}
+addEventListener('resize',fit);fit();
+setInterval(()=>{if(cfg.max>0&&S.phase==='boarding'&&S.pax.length&&(Date.now()-S.start)/1000>cfg.max)depart()},1000);
+
+/* Public hook: window.TikLive.push({type:'follow'|'gift'|'like', user, nickname, avatar, diamonds, count}) */
+window.TikLive={push,state:S,cfg,newTrip,depart,themes:ORDER};
+const wsUrl=q.get('ws');
+if(wsUrl){try{const ws=new WebSocket(wsUrl);ws.onmessage=m=>{try{push(JSON.parse(m.data))}catch(e){}}}catch(e){}}
+newTrip();
+})();
+</script>
